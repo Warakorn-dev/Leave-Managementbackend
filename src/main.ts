@@ -5,7 +5,6 @@ import helmet from 'helmet';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { HttpExceptionFilter } from './utils/http-exception.filter';
 import { ResponseInterceptor } from './utils/response.interceptor';
-import { ConfigService } from '@nestjs/config';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { join } from 'path';
 
@@ -13,9 +12,15 @@ async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
 
   // Security
-  app.use(helmet({
-    crossOriginResourcePolicy: { policy: "cross-origin" }
-  }));
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: {
+        policy: 'cross-origin',
+      },
+    }),
+  );
+
+  // CORS
   app.enableCors();
 
   // Serve static files
@@ -46,20 +51,21 @@ async function bootstrap() {
     .setVersion('1.0')
     .addBearerAuth()
     .build();
+
   const document = SwaggerModule.createDocument(app, config);
+
   SwaggerModule.setup('api-docs', app, document);
 
   // Start Server
-  const configService = app.get(ConfigService);
-  const port = configService.get<number>('port') || 8000;
-  await app.listen(process.env.PORT || 3001, '0.0.0.0');
-  console.log(`Application is running on: http://localhost:${port}/api`);
+  // Render จะกำหนด PORT ให้ผ่าน process.env.PORT
+  // ถ้ารัน Local และไม่มี PORT จะใช้ 8000
+  const port = Number(process.env.PORT) || 8000;
+
+  await app.listen(port, '0.0.0.0');
+
+  console.log(`Application is running on port ${port}`);
+  console.log(`API: http://localhost:${port}/api`);
+  console.log(`Swagger: http://localhost:${port}/api/api-docs`);
 }
+
 bootstrap();
-// Trigger restart for new port
-// restart
-
-// trigger restart
-
-// trigger restart 2
-// trigger restart 3

@@ -52,7 +52,7 @@ async function bootstrap() {
   // Start Server
   const configService = app.get(ConfigService);
   const port = configService.get<number>('port') || 8000;
-  await app.listen(port, '0.0.0.0');
+  await app.listen(process.env.PORT || 3001, '0.0.0.0');
   console.log(`Application is running on: http://localhost:${port}/api`);
 }
 bootstrap();

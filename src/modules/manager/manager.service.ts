@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { ProcessLeaveRequestDto } from './dto/manager.dto';
 import { NotificationService } from '../notification/notification.service';
@@ -173,6 +173,32 @@ export class ManagerService {
             `เรียน ${request.employee.firstName},\n\nคำขอลา${request.leaveType.name} ของคุณ (วันที่ ${request.startDate.toLocaleDateString()} ถึง ${request.endDate.toLocaleDateString()}) ${statusText === 'ส่งต่อให้ผู้บริหารพิจารณา' ? 'กำลังรอการอนุมัติจากผู้บริหาร' : `ได้ถูก${statusText}โดยหัวหน้างานแล้ว`}\nหมายเหตุ: ${dto.comment || '-'}\n\nคุณสามารถตรวจสอบสถานะได้ในระบบ`
           );
         }
+
+        // --- Add HR Notifications ---
+        const hrs = await this.prisma.user.findMany({
+          where: { role: { name: 'HR' } }
+        });
+        for (const hr of hrs) {
+          if (hr.id) {
+            await this.prisma.notification.create({
+              data: {
+                userId: hr.id,
+                title: 'การตรวจสอบคำขอลาโดยผู้จัดการ',
+                message: `คำขอลา ${request.leaveType.name} ของ "${request.employee.firstName} ${request.employee.lastName}" ได้ถูก${statusText}โดยหัวหน้างานแล้ว`,
+                type: 'SYSTEM',
+                redirectUrl: '/dashboard/hr/leave-history',
+              }
+            });
+          }
+          if (hr.email) {
+            this.notificationService.sendEmail(
+              hr.email,
+              `[Leave Request] แจ้งเตือนการตรวจสอบคำขอลาโดยผู้จัดการ`,
+              `เรียนฝ่ายบุคคล (HR),\n\nคำขอลา${request.leaveType.name} ของ ${request.employee.firstName} ${request.employee.lastName} ได้ถูก${statusText}โดยหัวหน้างานแล้ว\nหมายเหตุ: ${dto.comment || '-'}\n\nคุณสามารถตรวจสอบรายละเอียดได้ในระบบ`
+            );
+          }
+        }
+        // ----------------------------
         
         if (nextStatus === 'PENDING_EXECUTIVE') {
           const ceos = await this.prisma.user.findMany({
@@ -207,8 +233,20 @@ export class ManagerService {
   }
 
   private async getEmployeeByUserId(userId: string) {
-    const employee = await this.prisma.employee.findUnique({ where: { userId } });
+    const employee = await this.prisma.employee.findUnique({
+      where: { userId },
+      include: { position: true, user: { include: { role: true } } },
+    });
     if (!employee) throw new NotFoundException('Manager profile not found');
+
+    const roleName = employee.user?.role?.name;
+    if (roleName === 'HR') {
+      const posName = employee.position?.name || '';
+      const isLeader = posName.toLowerCase().includes('leader') || posName.toLowerCase().includes('manager');
+      if (!isLeader) {
+        throw new ForbiddenException('Only HR department heads can access manager approval functions');
+      }
+    }
     return employee;
   }
 

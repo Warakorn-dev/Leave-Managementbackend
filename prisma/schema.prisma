@@ -69,10 +69,10 @@ model Captcha {
 
 model Department {
   id        String     @id @default(uuid())
+  code      String?
   name      String     @unique(map: "Department_name_key")
   createdAt DateTime   @default(now())
   updatedAt DateTime   @updatedAt
-  code      String?
   employee  Employee[]
   position  Position[]
 
@@ -145,25 +145,28 @@ model LeaveBalance {
 }
 
 model LeaveRequest {
-  requestCode String            @unique(map: "LeaveRequest_requestCode_key") @db.VarChar(20)
-  id          String            @id @default(uuid())
-  employeeId  String
-  leaveTypeId String
-  startDate   DateTime
-  endDate     DateTime
-  startFormat String            @default("full")
-  endFormat   String            @default("full")
-  totalDays   Float
-  paidDays    Float             @default(0)
-  unpaidDays  Float             @default(0)
-  reason      String            @db.Text
-  status      String            @default("Pending")
-  createdAt   DateTime          @default(now())
-  updatedAt   DateTime          @updatedAt
-  attachments LeaveAttachment[]
-  approvals   LeaveApproval[]
-  employee    Employee          @relation(fields: [employeeId], references: [id], onDelete: Cascade, map: "LeaveRequest_employeeId_fkey")
-  leaveType   LeaveType         @relation(fields: [leaveTypeId], references: [id], onDelete: Cascade, map: "LeaveRequest_leaveTypeId_fkey")
+  id            String            @id @default(uuid())
+  requestCode   String?           @unique(map: "LeaveRequest_requestCode_key") @db.VarChar(20)
+  employeeId    String
+  leaveTypeId   String
+  startDate     DateTime
+  endDate       DateTime
+  startFormat   String            @default("full")
+  endFormat     String            @default("full")
+  totalDays     Float
+  paidDays      Float             @default(0)
+  unpaidDays    Float             @default(0)
+  reason        String            @db.Text
+  status        String            @default("Pending")
+  isViewedByHr  Boolean           @default(false)
+  currentHrReviewerId String?
+  hrReviewStartedAt   DateTime?
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  attachments   LeaveAttachment[]
+  approvals     LeaveApproval[]
+  employee      Employee          @relation(fields: [employeeId], references: [id], onDelete: Cascade, map: "LeaveRequest_employeeId_fkey")
+  leaveType     LeaveType         @relation(fields: [leaveTypeId], references: [id], onDelete: Cascade, map: "LeaveRequest_leaveTypeId_fkey")
 
   @@index([employeeId], map: "LeaveRequest_employeeId_fkey")
   @@index([leaveTypeId], map: "LeaveRequest_leaveTypeId_fkey")
@@ -172,6 +175,7 @@ model LeaveRequest {
 
 model LeaveType {
   id                  String         @id @default(uuid())
+  code                String         @unique(map: "LeaveType_code_key") @db.Char(2)
   name                String         @unique(map: "LeaveType_name_key")
   defaultDays         Float
   requiresCertificate Boolean        @default(false)
@@ -180,7 +184,6 @@ model LeaveType {
   minTenureDays       Int            @default(0)
   createdAt           DateTime       @default(now())
   updatedAt           DateTime       @updatedAt
-  code                String         @unique(map: "LeaveType_code_key") @db.Char(2)
   leaveBalances       LeaveBalance[]
   leaveRequests       LeaveRequest[]
 
@@ -205,12 +208,12 @@ model Notification {
 
 model Position {
   id           String      @id @default(uuid())
+  code         String?
   name         String
   departmentId String?
+  roleId       String?
   createdAt    DateTime    @default(now())
   updatedAt    DateTime    @updatedAt
-  code         String?
-  roleId       String?
   employee     Employee[]
   department   Department? @relation(fields: [departmentId], references: [id], map: "Position_departmentId_fkey")
   role         Role?       @relation(fields: [roleId], references: [id], map: "Position_roleId_fkey")
@@ -235,8 +238,8 @@ model Role {
   name      String     @unique(map: "Role_name_key")
   createdAt DateTime   @default(now())
   updatedAt DateTime   @updatedAt
-  position  Position[]
   user      User[]
+  position  Position[]
 
   @@map("role")
 }

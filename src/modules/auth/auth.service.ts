@@ -72,6 +72,14 @@ export class AuthService {
       throw new BadRequestException('รหัส CAPTCHA ไม่ถูกต้องหรือไม่มีอยู่ในระบบ');
     }
 
+    // Always mark as used immediately to prevent replay attacks
+    if (!captchaRecord.isUsed) {
+      await this.prisma.captcha.update({
+        where: { id: captchaId },
+        data: { isUsed: true }
+      });
+    }
+
     if (captchaRecord.isUsed) {
       throw new BadRequestException('รหัส CAPTCHA ถูกใช้งานไปแล้ว กรุณาขอใหม่');
     }
@@ -83,11 +91,6 @@ export class AuthService {
     if (captchaRecord.captchaCode.toLowerCase() !== captchaCode.toLowerCase()) {
       throw new BadRequestException('รหัส CAPTCHA ไม่ถูกต้อง');
     }
-
-    await this.prisma.captcha.update({
-      where: { id: captchaId },
-      data: { isUsed: true }
-    });
 
     return { success: true };
   }

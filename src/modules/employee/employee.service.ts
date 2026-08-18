@@ -9,6 +9,47 @@ import * as path from 'path';
 export class EmployeeService {
   constructor(private prisma: PrismaService, private notificationService: NotificationService) {}
 
+  private checkLeaveOverlap(
+    newReq: { startDate: Date; endDate: Date; startFormat: string; endFormat: string; leaveMode?: string },
+    existingReq: { startDate: Date; endDate: Date; startFormat: string; endFormat: string; leaveMode?: string }
+  ): boolean {
+    const getRange = (req: any) => {
+      let start = new Date(req.startDate).getTime();
+      let end = new Date(req.endDate).getTime();
+      
+      const isHourly = req.startFormat === 'hourly' || req.leaveMode === 'hourly';
+      
+      if (!isHourly) {
+        const dStart = new Date(start);
+        dStart.setHours(0, 0, 0, 0);
+        start = dStart.getTime();
+
+        const dEnd = new Date(end);
+        dEnd.setHours(23, 59, 59, 999);
+        end = dEnd.getTime();
+        
+        // Single day half-day adjustment
+        const dStartOnlyDate = new Date(dStart).setHours(0, 0, 0, 0);
+        const dEndOnlyDate = new Date(dEnd).setHours(0, 0, 0, 0);
+        
+        if (dStartOnlyDate === dEndOnlyDate) {
+          if (req.startFormat === 'morning') {
+            end = new Date(dStart).setHours(12, 0, 0, 0);
+          } else if (req.startFormat === 'afternoon') {
+            start = new Date(dStart).setHours(12, 0, 0, 0);
+          }
+        }
+      }
+      return { start, end };
+    };
+
+    const r1 = getRange(newReq);
+    const r2 = getRange(existingReq);
+
+    return r1.start < r2.end && r1.end > r2.start;
+  }
+
+
   async createLeaveRequest(userId: string, dto: CreateLeaveRequestDto) {
     const employee = await this.getEmployeeByUserId(userId);
 
@@ -114,7 +155,7 @@ export class EmployeeService {
       where: {
         employeeId: employee.id,
         leaveTypeId: dto.leaveTypeId,
-        status: { in: ['Pending', 'Waiting CEO'] },
+        status: { in: ['PENDING_VERIFY', 'REVIEWING_HR', 'PENDING_SUPERVISOR', 'PENDING_EXECUTIVE'] },
         startDate: { gte: new Date(`${currentYear}-01-01T00:00:00.000Z`) }
       },
       _sum: { totalDays: true }
@@ -129,6 +170,28 @@ export class EmployeeService {
     if (calculatedDays <= 0) {
       throw new BadRequestException('จำนวนวันลาเป็น 0 (อาจตรงกับวันหยุดหรือเสาร์-อาทิตย์) กรุณาเลือกวันใหม่อีกครั้ง');
     }
+
+    if (effectiveRemainingDays < calculatedDays) {
+      throw new BadRequestException(`สิทธิวันลาไม่เพียงพอ (เหลือเพียง ${effectiveRemainingDays} วัน)`);
+    }
+
+    // --- OVERLAP VALIDATION ---
+    const existingRequests = await this.prisma.leaveRequest.findMany({
+      where: {
+        employeeId: employee.id,
+        status: { notIn: ['REJECTED', 'Rejected', 'CANCELLED', 'Cancelled'] }
+      }
+    });
+
+    for (const req of existingRequests) {
+      if (this.checkLeaveOverlap(
+        { startDate, endDate, startFormat: dto.startFormat || 'full', endFormat: dto.endFormat || 'full', leaveMode: dto.leaveMode },
+        { startDate: req.startDate, endDate: req.endDate, startFormat: req.startFormat, endFormat: req.endFormat }
+      )) {
+        throw new BadRequestException('คุณมีการลางานในช่วงวันที่/เวลานี้อยู่แล้ว ไม่สามารถยื่นคำขอลาซ้ำซ้อนได้');
+      }
+    }
+    // -------------------------
 
     let paidDays = calculatedDays;
     let unpaidDays = 0;
@@ -189,9 +252,6 @@ export class EmployeeService {
       if (workDurationMs < msInYear) {
         throw new BadRequestException('คุณต้องมีอายุงานครบ 1 ปี จึงจะสามารถใช้สิทธิลาพักผ่อนประจำปีได้');
       }
-      if (effectiveRemainingDays < calculatedDays) {
-        throw new BadRequestException(`สิทธิวันลาไม่เพียงพอ (เหลือเพียง ${effectiveRemainingDays} วัน)`);
-      }
       paidDays = calculatedDays;
     } 
     // 4. ลาเพื่อทำหมัน
@@ -201,9 +261,6 @@ export class EmployeeService {
     }
     // Other leaves (ลากิจ และอื่นๆ)
     else {
-      if (effectiveRemainingDays < calculatedDays) {
-        throw new BadRequestException(`สิทธิวันลาไม่เพียงพอ (เหลือเพียง ${effectiveRemainingDays} วัน)`);
-      }
       paidDays = calculatedDays;
     }
 
@@ -388,14 +445,17 @@ export class EmployeeService {
       throw new ForbiddenException('You do not have permission to update this leave request');
     }
     
-    const allowedStatuses = ['PENDING_VERIFY', 'PENDING_SUPERVISOR', 'PENDING_EXECUTIVE', 'REJECTED', 'Pending', 'Waiting CEO', 'Rejected'];
+    const allowedStatuses = ['PENDING_VERIFY', 'REVIEWING_HR'];
     if (!allowedStatuses.includes(request.status)) {
-      throw new ForbiddenException('Can only update pending or rejected leave requests');
+      throw new ForbiddenException('สามารถแก้ไขข้อมูลได้เฉพาะคำขอที่ยังไม่ผ่านการตรวจสอบจาก HR เท่านั้น');
     }
 
     const dataToUpdate: any = { ...dto };
-    if (request.status.toUpperCase() === 'REJECTED') {
-      dataToUpdate.status = ['Manager', 'HR'].includes(employee.user?.role?.name) ? 'PENDING_EXECUTIVE' : 'PENDING_VERIFY';
+    if (request.status === 'REVIEWING_HR') {
+      dataToUpdate.status = 'PENDING_VERIFY';
+      dataToUpdate.isViewedByHr = false;
+      dataToUpdate.currentHrReviewerId = null;
+      dataToUpdate.hrReviewStartedAt = null;
     }
     
     let newStartDate: Date;
@@ -500,12 +560,31 @@ export class EmployeeService {
       if (calculatedDays <= 0) {
         throw new BadRequestException('จำนวนวันลาเป็น 0 (อาจตรงกับวันหยุดหรือเสาร์-อาทิตย์) กรุณาเลือกวันใหม่อีกครั้ง');
       }
-      
+
+      // --- OVERLAP VALIDATION ---
+      const existingRequests = await this.prisma.leaveRequest.findMany({
+        where: {
+          employeeId: employee.id,
+          id: { not: requestId },
+          status: { notIn: ['REJECTED', 'Rejected', 'CANCELLED', 'Cancelled'] }
+        }
+      });
+
+      for (const req of existingRequests) {
+        if (this.checkLeaveOverlap(
+          { startDate: newStartDate, endDate: newEndDate, startFormat: dto.startFormat || request.startFormat || 'full', endFormat: dto.endFormat || request.endFormat || 'full', leaveMode: dto.leaveMode },
+          { startDate: req.startDate, endDate: req.endDate, startFormat: req.startFormat, endFormat: req.endFormat }
+        )) {
+          throw new BadRequestException('คุณมีการลางานในช่วงวันที่/เวลานี้อยู่แล้ว ไม่สามารถแก้ไขคำขอลาให้ซ้ำซ้อนได้');
+        }
+      }
+      // -------------------------
+
       const pendingLeave = await this.prisma.leaveRequest.aggregate({
         where: {
           employeeId: employee.id,
           leaveTypeId: request.leaveTypeId,
-          status: { in: ['PENDING_VERIFY', 'PENDING_SUPERVISOR', 'PENDING_EXECUTIVE'] },
+          status: { in: ['PENDING_VERIFY', 'REVIEWING_HR', 'PENDING_SUPERVISOR', 'PENDING_EXECUTIVE'] },
           startDate: { gte: new Date(`${currentYear}-01-01T00:00:00.000Z`) },
           id: { not: requestId }
         },
@@ -513,6 +592,10 @@ export class EmployeeService {
       });
       const pendingDays = pendingLeave._sum.totalDays || 0;
       const effectiveRemainingDays = balance.remainingDays - pendingDays;
+
+      if (effectiveRemainingDays < calculatedDays) {
+        throw new BadRequestException(`สิทธิวันลาไม่เพียงพอ (เหลือเพียง ${effectiveRemainingDays} วัน)`);
+      }
 
       let paidDays = calculatedDays;
       let unpaidDays = 0;
@@ -573,9 +656,6 @@ export class EmployeeService {
         if (workDurationMs < msInYear) {
           throw new BadRequestException('คุณต้องมีอายุงานครบ 1 ปี จึงจะสามารถใช้สิทธิลาพักผ่อนประจำปีได้');
         }
-        if (effectiveRemainingDays < calculatedDays) {
-          throw new BadRequestException(`สิทธิวันลาไม่เพียงพอ (เหลือเพียง ${effectiveRemainingDays} วัน)`);
-        }
         paidDays = calculatedDays;
       } 
       // 5. ลาเพื่อทำหมัน
@@ -585,9 +665,6 @@ export class EmployeeService {
       }
       // Other leaves
       else {
-        if (effectiveRemainingDays < calculatedDays) {
-          throw new BadRequestException(`สิทธิวันลาไม่เพียงพอ (เหลือเพียง ${effectiveRemainingDays} วัน)`);
-        }
         paidDays = calculatedDays;
       }
       
@@ -837,7 +914,7 @@ export class EmployeeService {
       by: ['leaveTypeId'],
       where: {
         employeeId: employee.id,
-        status: { in: ['Pending', 'Waiting CEO'] },
+        status: { in: ['PENDING_VERIFY', 'REVIEWING_HR', 'PENDING_SUPERVISOR', 'PENDING_EXECUTIVE'] },
         startDate: { gte: new Date(`${currentYear}-01-01T00:00:00.000Z`) }
       },
       _sum: { totalDays: true }
@@ -874,7 +951,7 @@ export class EmployeeService {
     const pendingApprovals = await this.prisma.leaveRequest.count({
       where: {
         employeeId: employee.id,
-        status: { in: ['Pending', 'Waiting CEO'] }
+        status: { in: ['PENDING_VERIFY', 'REVIEWING_HR', 'PENDING_SUPERVISOR', 'PENDING_EXECUTIVE'] }
       }
     });
 

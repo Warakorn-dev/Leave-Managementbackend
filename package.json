@@ -1,13 +1,10 @@
 {
   "name": "leave-management-backend",
   "version": "0.0.1",
-  "description": "Leave Management System Backend",
+  "description": "",
   "author": "",
   "private": true,
   "license": "UNLICENSED",
-  "engines": {
-    "node": "22.x"
-  },
   "scripts": {
     "build": "nest build",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
@@ -76,6 +73,7 @@
     "source-map-support": "^0.5.21",
     "supertest": "^7.0.0",
     "ts-jest": "^29.2.5",
+    "ts-loader": "^9.5.2",
     "ts-node": "^10.9.2",
     "tsconfig-paths": "^4.2.0",
     "typescript": "^5.7.3",

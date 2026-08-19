@@ -214,11 +214,8 @@ async function main() {
     const endDate = new Date(startDate);
     endDate.setDate(endDate.getDate() + days - 1);
 
-    const requestCode = `SD${new Date().getFullYear()}${Math.floor(1000 + Math.random() * 9000)}${Math.floor(1000 + Math.random() * 9000)}`;
-
     const req = await prisma.leaveRequest.create({
       data: {
-        requestCode,
         employeeId: empId,
         leaveTypeId: lt.id,
         startDate,

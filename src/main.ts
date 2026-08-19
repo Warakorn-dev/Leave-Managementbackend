@@ -11,26 +11,54 @@ import { join } from 'path';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  const configService = app.get(ConfigService);
+  const isProduction = process.env.NODE_ENV === 'production';
+  const jwtSecret = configService.get<string>('jwt.secret');
+  const jwtRefreshSecret = configService.get<string>('jwt.refreshSecret');
 
+  if (!jwtSecret || !jwtRefreshSecret) {
+    throw new Error('JWT_SECRET and JWT_REFRESH_SECRET must be configured.');
+  }
+
+  const configuredOrigins = configService.get<string>('corsOrigins');
+  if (isProduction && !configuredOrigins) {
+    throw new Error(
+      'CORS_ORIGINS or FRONTEND_URL must be configured in production.',
+    );
+  }
+  const allowedOrigins = (
+    configuredOrigins || 'http://localhost:3000,http://127.0.0.1:3000'
+  )
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+
+  // Security
   app.use(
     helmet({
-      crossOriginResourcePolicy: {
-        policy: 'cross-origin',
-      },
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
     }),
   );
-
   app.enableCors({
-    origin: true,
     credentials: true,
+    origin(origin, callback) {
+      if (!origin || allowedOrigins.includes(origin)) {
+        callback(null, true);
+        return;
+      }
+      callback(null, false);
+    },
   });
 
+  // Serve static files
   app.useStaticAssets(join(process.cwd(), 'uploads'), {
     prefix: '/uploads/',
   });
 
+  // Global Prefix
   app.setGlobalPrefix('api');
 
+  // Validation
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
@@ -39,29 +67,33 @@ async function bootstrap() {
     }),
   );
 
+  // Interceptors & Filters
   app.useGlobalInterceptors(new ResponseInterceptor());
   app.useGlobalFilters(new HttpExceptionFilter());
 
-  const swaggerConfig = new DocumentBuilder()
+  // Swagger Documentation
+  const config = new DocumentBuilder()
     .setTitle('Leave Management API')
-    .setDescription('Leave Management System API')
+    .setDescription('The Leave Management System API description')
     .setVersion('1.0')
     .addBearerAuth()
     .build();
-
-  const document = SwaggerModule.createDocument(app, swaggerConfig);
-
+  const document = SwaggerModule.createDocument(app, config);
   SwaggerModule.setup('api-docs', app, document);
 
-  const configService = app.get(ConfigService);
-
-  const port = configService.get<number>('port') || 10000;
-
+  // Start Server
+  const port = configService.get<number>('port') || 8000;
   await app.listen(port, '0.0.0.0');
-
-  console.log(`Application is running on port ${port}`);
-  console.log(`API: /api`);
-  console.log(`Swagger: /api-docs`);
+  console.log(`Application is running on: http://localhost:${port}/api`);
 }
+void bootstrap().catch((error: unknown) => {
+  console.error('Failed to start application', error);
+  process.exitCode = 1;
+});
+// Trigger restart for new port
+// restart
 
-bootstrap();  
+// trigger restart
+
+// trigger restart 2
+// trigger restart 3
